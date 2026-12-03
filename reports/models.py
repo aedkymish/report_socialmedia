@@ -104,6 +104,10 @@ class ActionRequest(models.Model):
         """خامساً (المخولون بالعمليات) is editable until the request is decided."""
         return self._can_manage_pending(user)
 
+    def can_add_content(self, user) -> bool:
+        """Manual content per link can be added/removed until the request is decided."""
+        return self._can_manage_pending(user)
+
     def can_delete(self, user) -> bool:
         """A request can be deleted only before it is approved/rejected."""
         return self._can_manage_pending(user)
@@ -114,7 +118,8 @@ class ActionRequest(models.Model):
         from pathlib import Path
 
         for link in self.links.all():
-            for f in (link.video_file, link.profile_screenshot, link.profile_videos_image):
+            for f in (link.video_file, link.profile_screenshot, link.profile_videos_image,
+                      *(a.file for a in link.attachments.all())):
                 if f:
                     f.delete(save=False)
         folder = Path(settings.MEDIA_ROOT) / "evidence" / f"request_{self.pk}"
@@ -199,9 +204,51 @@ class RequestLink(models.Model):
         super().save(*args, **kwargs)
 
 
+def manual_evidence_path(instance: "LinkAttachment", filename: str) -> str:
+    return f"evidence/request_{instance.link.request_id}/link_{instance.link_id}/manual/{filename}"
+
+
+class LinkAttachment(models.Model):
+    """محتوى يُضاف يدوياً لرابط (ملف و/أو ملاحظة) بجانب الأدلة المجمعة آلياً."""
+
+    IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+    VIDEO_EXT = {".mp4", ".webm", ".mov", ".m4v"}
+    ALLOWED_EXT = IMAGE_EXT | VIDEO_EXT | {".pdf"}
+
+    link = models.ForeignKey(RequestLink, on_delete=models.CASCADE, related_name="attachments",
+                             verbose_name="الرابط")
+    file = models.FileField("الملف", upload_to=manual_evidence_path, blank=True, max_length=500)
+    file_sha256 = models.CharField("بصمة الملف SHA-256", max_length=64, blank=True)
+    original_name = models.CharField("اسم الملف الأصلي", max_length=255, blank=True)
+    note = models.TextField("الوصف / المحتوى", blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+",
+                                   verbose_name="أضيف بواسطة")
+    created_at = models.DateTimeField("تاريخ الإضافة", auto_now_add=True)
+
+    class Meta:
+        ordering = ["pk"]
+        verbose_name = "محتوى يدوي"
+        verbose_name_plural = "محتوى يدوي"
+
+    def __str__(self) -> str:
+        return self.original_name or (self.note[:40] if self.note else f"محتوى {self.pk}")
+
+    @property
+    def kind(self) -> str:
+        from pathlib import Path
+
+        ext = Path(self.file.name).suffix.lower() if self.file else ""
+        if ext in self.IMAGE_EXT:
+            return "image"
+        if ext in self.VIDEO_EXT:
+            return "video"
+        return "file" if self.file else "note"
+
+
 from auditlog.registry import auditlog  # noqa: E402
 
 auditlog.register(ActionRequest)
+auditlog.register(LinkAttachment)
 auditlog.register(RequestLink, exclude_fields=["evidence_log"])
 
 

@@ -84,7 +84,7 @@ class RequestDetailView(LoginRequiredMixin, DetailView):
     def get_queryset(self):
         return ActionRequest.objects.select_related(
             "monitor", "uploader", "approved_by", "created_by",
-        ).prefetch_related("links")
+        ).prefetch_related("links__attachments__created_by")
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -98,6 +98,7 @@ class RequestDetailView(LoginRequiredMixin, DetailView):
         ctx["decision_form"] = DecisionForm()
         ctx["can_edit_authorized"] = self.object.can_edit_authorized(self.request.user)
         ctx["can_delete"] = self.object.can_delete(self.request.user)
+        ctx["can_add_content"] = self.object.can_add_content(self.request.user)
         ctx["nav"] = RequestNavigator(self.object, RequestListFilter.from_params(self.request.GET))
         if ctx["can_edit_authorized"]:
             ctx["authorized_form"] = kwargs.get("authorized_form") or AuthorizedPersonsForm(
@@ -383,3 +384,42 @@ def cookie_status(cookies: list[dict], domains, empty_none: bool = False):
     expired = bool(expires and expires <= timezone.now())
     return {"count": len(mine), "session": bool(session), "expires": expires, "expired": expired,
             "ok": bool(session) and not expired}
+
+
+class LinkAttachmentView(LoginRequiredMixin, View):
+    """POST: إضافة محتوى يدوي لرابط (ملف و/أو وصف) قبل اعتماد الطلب، أو حذفه (delete=<id>)."""
+
+    def post(self, request, pk, link_pk):
+        from .services.hashing import sha256_of_upload
+        from .forms import LinkAttachmentForm
+        from .models import LinkAttachment
+
+        obj = get_object_or_404(ActionRequest, pk=pk)
+        link = get_object_or_404(RequestLink, pk=link_pk, request=obj)
+        if not obj.can_add_content(request.user):
+            messages.error(request, "لا يمكن تعديل المحتوى: الطلب معتمد/مرفوض أو ليست لديك الصلاحية.")
+            return redirect(obj)
+        anchor = f"{obj.get_absolute_url()}#link-{link.pk}"
+        if request.POST.get("delete"):
+            item = get_object_or_404(LinkAttachment, pk=request.POST["delete"], link=link)
+            with transaction.atomic():
+                if item.file:
+                    transaction.on_commit(lambda f=item.file: f.storage.delete(f.name))
+                item.delete()
+            messages.success(request, "تم حذف المحتوى.")
+            return redirect(anchor)
+        form = LinkAttachmentForm(request.POST, request.FILES)
+        if not form.is_valid():
+            errors = [e for errs in form.errors.values() for e in errs]
+            messages.error(request, "لم يُضف المحتوى: " + " ".join(errors))
+            return redirect(anchor)
+        upload = form.cleaned_data.get("file")
+        item = LinkAttachment(link=link, note=form.cleaned_data.get("note", "").strip(),
+                              created_by=request.user)
+        if upload:
+            item.file_sha256 = sha256_of_upload(upload)
+            item.original_name = upload.name[:255]
+            item.file = upload
+        item.save()
+        messages.success(request, "تمت إضافة المحتوى للرابط.")
+        return redirect(anchor)

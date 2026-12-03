@@ -352,3 +352,14 @@ pre.log { white-space:pre-wrap; background:var(--surface-2); border:1px solid va
 .cookie-card .kv { margin-bottom:10px; }
 .cookie-card details summary { cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-weight:700; }
 .cookie-card details form { margin-top:12px; }
+
+/* Manual content per link */
+.manual { margin-top:12px; padding-top:12px; border-top:1px dashed var(--line-2); }
+.manual-title { display:flex; align-items:center; gap:6px; font-size:.95rem; margin:0 0 10px; }
+.manual-name { overflow-wrap:anywhere; }
+.manual-note { padding:10px 12px; white-space:normal; overflow-wrap:anywhere; background:var(--surface-2); }
+.manual-file { padding:18px 12px; text-align:center; }
+.manual-add { margin:10px 0 0; }
+.manual-add summary { cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-weight:700; }
+.manual-add form { margin-top:12px; }
+.manual .foot form { margin-top:4px; }

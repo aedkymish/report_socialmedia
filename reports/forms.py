@@ -172,3 +172,35 @@ class PlatformCookiesForm(forms.Form):
         data["cookies"] = mine
         data["ignored"] = len(report.cookies) - len(mine)
         return data
+
+
+class LinkAttachmentForm(forms.Form):
+    """Manual content for one link: a file (image / video / PDF), a note, or both."""
+
+    file = forms.FileField(label="ملف (صورة / فيديو / PDF)", required=False)
+    note = forms.CharField(label="الوصف / المحتوى", required=False, max_length=5000,
+                           widget=forms.Textarea(attrs={"rows": 3}))
+
+    def clean_file(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        from .models import LinkAttachment
+
+        f = self.cleaned_data.get("file")
+        if not f:
+            return f
+        if Path(f.name).suffix.lower() not in LinkAttachment.ALLOWED_EXT:
+            raise forms.ValidationError("نوع الملف غير مسموح. المسموح: صور (png, jpg, webp, gif)، "
+                                        "فيديو (mp4, webm, mov) أو PDF.")
+        max_mb = settings.EVIDENCE["MAX_VIDEO_MB"]
+        if f.size > max_mb * 1024 * 1024:
+            raise forms.ValidationError(f"الملف أكبر من الحد المسموح ({max_mb}MB).")
+        return f
+
+    def clean(self):
+        data = super().clean()
+        if not data.get("file") and not (data.get("note") or "").strip() and not self.errors:
+            raise forms.ValidationError("أضف ملفاً أو اكتب وصفاً.")
+        return data

@@ -141,7 +141,7 @@
   {% if processing %}<div class="notice no-print">{% icon "clock" 17 %}جارٍ تحميل الفيديوهات وتصوير الصفحات… تُحدَّث الصفحة تلقائياً.</div>{% endif %}
 
   {% for link in links %}
-  <article class="link-card">
+  <article class="link-card" id="link-{{ link.pk }}">
     <div class="link-card-head">
       <span class="link-index">{{ forloop.counter }}</span>
       <span class="tag">{% platform_icon link.platform 16 %}<span>{{ link.get_platform_display }}</span></span>
@@ -175,6 +175,48 @@
       </figure>
       {% endif %}
     </div>
+    {% with items=link.attachments.all %}
+    {% if items or can_add_content %}
+    <div class="manual">
+      <h3 class="manual-title">{% icon "plus" 15 %}محتوى مضاف يدوياً{% if items %} <span class="muted">({{ items|length }})</span>{% endif %}</h3>
+      {% if items %}
+      <div class="evidence">
+        {% for a in items %}
+        <figure>
+          <figcaption>{% if a.kind == "image" %}{% icon "image" 15 %}{% elif a.kind == "video" %}{% icon "video" 15 %}{% else %}{% icon "document" 15 %}{% endif %}
+            <span class="manual-name">{% if a.original_name %}{{ a.original_name|truncatechars:50 }}{% else %}ملاحظة{% endif %}</span></figcaption>
+          {% if a.kind == "image" %}<div class="media light"><a href="{{ a.file.url }}" target="_blank"><img src="{{ a.file.url }}" alt="{{ a.original_name }}"></a></div>
+          {% elif a.kind == "video" %}<div class="media"><video controls preload="metadata" src="{{ a.file.url }}"></video></div>
+          {% elif a.kind == "file" %}<div class="manual-file"><a href="{{ a.file.url }}" target="_blank" rel="noopener">{% icon "download" 15 %} فتح الملف</a></div>{% endif %}
+          {% if a.note %}<div class="manual-note">{{ a.note|linebreaksbr }}</div>{% endif %}
+          <div class="foot">
+            <span class="muted small">أضافه <span class="ltr">{{ a.created_by.username }}</span> — {{ a.created_at|date:"Y/m/d H:i" }}</span>
+            {% if a.file_sha256 %}<span class="hash">SHA-256: {{ a.file_sha256 }}</span>{% endif %}
+            {% if can_add_content %}
+            <form method="post" action="{% url 'reports:link_content' object.pk link.pk %}" class="no-print"
+                  onsubmit="return confirm('حذف هذا المحتوى؟');">{% csrf_token %}
+              <button class="btn small danger-outline" name="delete" value="{{ a.pk }}">{% icon "trash" 14 %}حذف</button></form>
+            {% endif %}
+          </div>
+        </figure>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if can_add_content %}
+      <details class="inline-edit no-print manual-add">
+        <summary>{% icon "plus" 15 %}إضافة محتوى</summary>
+        <form method="post" enctype="multipart/form-data" action="{% url 'reports:link_content' object.pk link.pk %}">{% csrf_token %}
+          <div class="field"><label for="f-{{ link.pk }}">ملف (صورة / فيديو / PDF) — اختياري</label>
+            <input type="file" id="f-{{ link.pk }}" name="file" accept="image/*,video/mp4,video/webm,video/quicktime,.mov,.m4v,application/pdf"></div>
+          <div class="field"><label for="n-{{ link.pk }}">الوصف / المحتوى</label>
+            <textarea id="n-{{ link.pk }}" name="note" rows="3" maxlength="5000" placeholder="مثال: نص المنشور، تعليق، لقطة شاشة يدوية…"></textarea></div>
+          <div class="btn-row" style="justify-content:flex-end"><button class="btn small">{% icon "check" 15 %}إضافة</button></div>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% endwith %}
     {% if link.evidence_log %}<details class="log no-print"><summary>سجل المعالجة</summary><pre class="log">{{ link.evidence_log }}</pre></details>{% endif %}
     {% if link.evidence_status != "pending" and link.evidence_status != "processing" %}
     <form method="post" action="{% url 'reports:retry' object.pk %}" class="no-print btn-row" style="margin-top:10px">{% csrf_token %}
