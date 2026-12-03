@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load ui %}
+{% block title %}الإعدادات — cookies المنصات{% endblock %}
+{% block page_class %}page-narrow{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>الإعدادات — cookies المنصات</h1>
+    <div class="sub">جلسة دخول لحساب رسمي لكل منصة، تُستخدم لتحميل الفيديوهات وتصوير الصفحات الشخصية.</div>
+  </div>
+</div>
+
+<div class="notice locked">{% icon "lock" 17 %}<div>
+  هذه الملفات تمنح دخولاً كاملاً للحساب: لا تُعرض قيمها هنا أبداً ولا تُسجَّل.
+  صدِّرها من المتصفح وأنت مسجّل الدخول (إضافة <b class="ltr">Get cookies.txt LOCALLY</b> أو <b class="ltr">Cookie-Editor</b>) ثم ارفعها هنا.
+  التغيير يُطبَّق من أول معالجة قادمة دون إعادة تشغيل.
+</div></div>
+
+{% for row in rows %}
+<div class="card cookie-card">
+  <div class="card-head">
+    <h2 class="cookie-title">{% platform_icon row.platform 20 %}{{ row.label }}</h2>
+    {% if row.entry %}
+      {% if row.status.ok %}<span class="badge b-done">جلسة دخول صالحة</span>
+      {% elif row.status.expired %}<span class="badge b-failed">منتهية الصلاحية</span>
+      {% else %}<span class="badge b-failed">لا توجد جلسة دخول</span>{% endif %}
+    {% elif row.legacy %}<span class="badge b-pending">من ملف الخادم</span>
+    {% else %}<span class="badge b-pending">غير مضبوطة</span>{% endif %}
+  </div>
+
+  {% if row.entry %}
+  <div class="kv">
+    <div class="item"><div class="k">عدد cookies</div><div class="v mono">{{ row.status.count }}</div>
+      <div class="d ltr">{{ row.domains|join:", " }}</div></div>
+    <div class="item"><div class="k">صلاحية الجلسة</div>
+      <div class="v">{% if row.status.expires %}{{ row.status.expires|date:"Y-m-d" }}{% else %}غير محددة{% endif %}</div>
+      {% if row.status.expired %}<div class="d" style="color:var(--bad)">انتهت — ارفع ملفاً جديداً</div>{% endif %}</div>
+    <div class="item"><div class="k">آخر تحديث</div><div class="v">{{ row.entry.updated_at|date:"Y-m-d H:i" }}</div>
+      <div class="d">{% if row.entry.updated_by %}بواسطة <span class="ltr">{{ row.entry.updated_by.username }}</span>{% endif %}</div></div>
+  </div>
+  {% elif row.legacy %}
+  <p class="muted">تُستخدم حالياً {{ row.legacy.count }} cookie من ملف الخادم <span class="ltr">{{ legacy_path }}</span>
+    {% if row.legacy.ok %}(جلسة دخول موجودة){% elif row.legacy.expired %}(الجلسة منتهية){% else %}(بلا جلسة دخول){% endif %}.
+    الرفع هنا يستبدلها لهذه المنصة.</p>
+  {% else %}
+  <p class="muted">لا توجد cookies لهذه المنصة؛ المتصفح يزورها كزائر غير مسجّل وقد تظهر نافذة تسجيل الدخول في الصور.</p>
+  {% endif %}
+
+  <details class="inline-edit no-print"{% if row.open or not row.entry and not row.legacy %} open{% endif %}>
+    <summary>{% icon "key" 15 %}{% if row.entry %}استبدال الملف{% else %}رفع ملف cookies{% endif %}</summary>
+    <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
+      <input type="hidden" name="platform" value="{{ row.platform }}">
+      {% if row.form.non_field_errors %}<ul class="errorlist">{% for e in row.form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+      {% include "reports/_field.html" with f=row.form.file %}
+      {% include "reports/_field.html" with f=row.form.text %}
+      <div class="btn-row" style="justify-content:flex-end">
+        <button class="btn">{% icon "check" 15 %}حفظ</button>
+      </div>
+    </form>
+  </details>
+  {% if row.entry %}
+  <form method="post" class="no-print" style="margin-top:10px"
+        onsubmit="return confirm('حذف cookies {{ row.label }}؟ سيزور النظام المنصة كزائر غير مسجّل.');">{% csrf_token %}
+    <button class="btn small danger-outline" name="delete" value="{{ row.platform }}">{% icon "trash" 15 %}حذف</button>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

@@ -24,6 +24,7 @@
       {% if user.is_superuser %}
       <a href="{% url 'accounts:list' %}" class="{% if view_name|slice:':9' == 'accounts:' and view_name != 'accounts:audit' %}active{% endif %}">{% icon "users" 17 %}المستخدمون</a>
       <a href="{% url 'accounts:audit' %}" class="{% if view_name == 'accounts:audit' %}active{% endif %}">{% icon "shield" 17 %}سجل التدقيق</a>
+      <a href="{% url 'reports:cookies' %}" class="{% if view_name == 'reports:cookies' %}active{% endif %}">{% icon "key" 17 %}الإعدادات</a>
       {% endif %}
       <div class="user-chip">
         <div class="who"><b>الكود: <span class="ltr">{{ user.username }}</span></b><span>{% if user.is_superuser %}مدير النظام{% else %}{{ user.get_role_display }}{% endif %}</span></div>

@@ -14,13 +14,15 @@ from django.http import HttpResponse
 from django.template.loader import render_to_string
 from django.views.generic import TemplateView
 
-from .forms import ActionRequestForm, AuthorizedPersonsForm, DecisionForm
+from accounts.views import SuperuserRequiredMixin
+
+from .forms import ActionRequestForm, AuthorizedPersonsForm, DecisionForm, PlatformCookiesForm
 from .services.pdf import PdfRenderer, app_css, embedded_font_css, report_logo_data_uri, resolve_report_logo
 from .navigation import ORDERING as NAV_ORDERING
 from .navigation import RequestListFilter, RequestNavigator
 from .services.url_normalizer import normalize_url
 from .reporting import FORM_PLATFORMS, ReportBuilder, ReportCsvExporter, ReportFilter
-from .models import ActionRequest, ActionType, RequestLink
+from .models import ActionRequest, ActionType, PlatformCookies, RequestLink
 from .services import EvidenceDispatcher, LinkAnalyzer
 
 
@@ -92,6 +94,7 @@ class RequestDetailView(LoginRequiredMixin, DetailView):
             l.evidence_status in (RequestLink.EvidenceStatus.PENDING, RequestLink.EvidenceStatus.PROCESSING)
             for l in links
         )
+        ctx["cookie_problem"] = any(l.cookie_problem for l in links)
         ctx["decision_form"] = DecisionForm()
         ctx["can_edit_authorized"] = self.object.can_edit_authorized(self.request.user)
         ctx["can_delete"] = self.object.can_delete(self.request.user)
@@ -186,23 +189,33 @@ class RequestDecisionView(LoginRequiredMixin, UserPassesTestMixin, View):
 
 
 class RetryEvidenceView(LoginRequiredMixin, View):
-    """Re-run evidence collection for links that failed or were partial."""
+    """Re-run evidence collection.
+
+    mode=images → re-capture only the profile screenshots (any status; used after
+    the cookies were fixed — a login-wall screenshot still counts as "done").
+    Otherwise → full retry of the links that failed or were partial."""
+
+    BUSY = (RequestLink.EvidenceStatus.PENDING, RequestLink.EvidenceStatus.PROCESSING)
 
     def post(self, request, pk):
         obj = get_object_or_404(ActionRequest, pk=pk)
+        images_only = request.POST.get("mode") == "images"
         link_id = request.POST.get("link")
-        links = obj.links.all()
+        links = obj.links.exclude(evidence_status__in=self.BUSY)
         if link_id:
             links = links.filter(pk=link_id)
-        else:
+        elif not images_only:
             links = links.exclude(evidence_status=RequestLink.EvidenceStatus.DONE)
         links = list(links)
         if links:
             RequestLink.objects.filter(pk__in=[l.pk for l in links]).update(
                 evidence_status=RequestLink.EvidenceStatus.PENDING,
             )
-            EvidenceDispatcher().dispatch(obj, links)
-            messages.info(request, f"أُعيدت المعالجة لعدد {len(links)} رابط.")
+            EvidenceDispatcher().dispatch(obj, links, images_only=images_only)
+            what = "إعادة التقاط الصور" if images_only else "إعادة المعالجة"
+            messages.info(request, f"بدأت {what} لعدد {len(links)} رابط.")
+        else:
+            messages.info(request, "لا توجد روابط تحتاج إعادة (أو المعالجة جارية حالياً).")
         return redirect(obj)
 
 
@@ -293,3 +306,80 @@ class LinkCheckView(LoginRequiredMixin, View):
             "status": link.request.get_status_display(),
             "href": link.request.get_absolute_url(),
         })
+
+
+class CookieSettingsView(SuperuserRequiredMixin, TemplateView):
+    """الإعدادات ← cookies المنصات: رفع/استبدال/حذف جلسة الدخول لكل منصة (مدير النظام فقط).
+
+    Cookie values are never rendered back; only counts, session presence and expiry."""
+
+    template_name = "reports/cookie_settings.html"
+
+    def get_context_data(self, **kwargs):
+        from .services.cookies import CookieFile, resolve_legacy_cookies_file
+
+        ctx = super().get_context_data(**kwargs)
+        saved = {c.platform: c for c in PlatformCookies.objects.select_related("updated_by")}
+        legacy_path = resolve_legacy_cookies_file()
+        legacy = CookieFile(legacy_path).load() if legacy_path else []
+        errors = kwargs.get("errors") or {}
+        rows = []
+        for platform, domains in PlatformCookies.DOMAINS.items():
+            entry = saved.get(platform)
+            rows.append({
+                "platform": platform, "label": platform.label, "domains": domains, "entry": entry,
+                "status": cookie_status(entry.cookies() if entry else [], domains),
+                "legacy": None if entry else cookie_status(legacy, domains, empty_none=True),
+                "form": errors.get(platform.value) or PlatformCookiesForm(initial={"platform": platform.value}),
+                "open": platform.value in errors,
+            })
+        ctx.update(rows=rows, legacy_path=legacy_path)
+        return ctx
+
+    def post(self, request):
+        if request.POST.get("delete"):
+            entry = PlatformCookies.objects.filter(platform=request.POST["delete"]).first()
+            if entry:
+                entry.delete()
+                messages.success(request, f"تم حذف cookies {entry.get_platform_display()}.")
+            return redirect("reports:cookies")
+        form = PlatformCookiesForm(request.POST, request.FILES)
+        if not form.is_valid():
+            key = request.POST.get("platform", "")
+            return self.render_to_response(self.get_context_data(errors={key: form}))
+        from .services.cookies import CookieFile
+
+        cookies = form.cleaned_data["cookies"]
+        entry, created = PlatformCookies.objects.get_or_create(
+            platform=form.cleaned_data["platform"],
+            defaults={"content": "", "updated_by": request.user},
+        )
+        entry.content = CookieFile.to_netscape(cookies)
+        entry.cookie_count = len(cookies)
+        entry.updated_by = request.user
+        entry.save()
+        note = f" (تم تجاهل {form.cleaned_data['ignored']} cookie لمواقع أخرى)" if form.cleaned_data["ignored"] else ""
+        messages.success(request, f"تم حفظ cookies {entry.get_platform_display()}: {len(cookies)} cookie{note}. "
+                                  "تُستخدم من أول معالجة قادمة — أعد التقاط صور الطلبات المتأثرة.")
+        return redirect("reports:cookies")
+
+
+def cookie_status(cookies: list[dict], domains, empty_none: bool = False):
+    """Session presence + expiry for one platform, from parsed cookies (values never exposed)."""
+    import datetime
+
+    from django.utils import timezone
+
+    from .services.browser import session_cookie_names
+    from .services.cookies import _domain_matches
+
+    mine = [c for c in cookies if any(_domain_matches(c["domain"], d) for d in domains)]
+    if not mine and empty_none:
+        return None
+    names = set().union(*(session_cookie_names(d) for d in domains))
+    session = [c for c in mine if c["name"] in names and c["value"]]
+    expiries = [c["expires"] for c in session if c.get("expires")]
+    expires = (datetime.datetime.fromtimestamp(min(expiries), tz=datetime.timezone.utc) if expiries else None)
+    expired = bool(expires and expires <= timezone.now())
+    return {"count": len(mine), "session": bool(session), "expires": expires, "expired": expired,
+            "ok": bool(session) and not expired}

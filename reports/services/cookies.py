@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -35,9 +36,15 @@ class CookieFile:
         if not p or not p.is_file():
             report.problem = "الملف غير موجود داخل الحاوية."
             return report
+        return self.parse_text(p.read_bytes().decode("utf-8-sig", errors="ignore"), report)  # strips a BOM
+
+    @classmethod
+    def parse_text(cls, text: str, report: CookieFileReport | None = None) -> CookieFileReport:
+        """Parse an export given as text (uploaded/pasted in the settings page)."""
+        report = report or CookieFileReport("")
+        text = text.lstrip("\ufeff")
         report.exists = True
-        report.size = p.stat().st_size
-        text = p.read_bytes().decode("utf-8-sig", errors="ignore")  # strips a BOM
+        report.size = len(text.encode("utf-8"))
         stripped = text.lstrip()
         if not stripped:
             report.problem = "الملف فارغ."
@@ -46,7 +53,7 @@ class CookieFile:
         if stripped[0] in "[{":
             report.format = "json"
             try:
-                report.cookies = self._from_json(json.loads(stripped))
+                report.cookies = cls._from_json(json.loads(stripped))
             except (ValueError, TypeError, AttributeError) as exc:
                 report.problem = f"الملف يبدو JSON لكنه غير صالح: {exc.__class__.__name__}"
                 return report
@@ -55,7 +62,7 @@ class CookieFile:
             return report
         else:
             report.format = "netscape"
-            report.cookies = self._from_netscape(text)
+            report.cookies = cls._from_netscape(text)
 
         if not report.cookies and not report.problem and "=" in stripped and ";" in stripped \
                 and "\t" not in stripped:
@@ -64,7 +71,7 @@ class CookieFile:
         if not report.cookies and not report.problem:
             report.problem = (
                 "لم يُقرأ أي cookie. المتوقع: ملف Netscape (7 أعمدة في كل سطر) أو JSON. "
-                + self._shape_hint(text)
+                + cls._shape_hint(text)
             )
         return report
 
@@ -117,6 +124,18 @@ class CookieFile:
         return "الملف لا يحتوي إلا تعليقات (#)."
 
     # ------------------------------------------------------------- converting
+    @staticmethod
+    def to_netscape(cookies: list[dict]) -> str:
+        lines = ["# Netscape HTTP Cookie File"]
+        for c in cookies:
+            prefix = "#HttpOnly_" if c.get("httpOnly") else ""
+            sub = "TRUE" if c["domain"].startswith(".") else "FALSE"
+            lines.append("\t".join([
+                prefix + c["domain"], sub, c.get("path") or "/", "TRUE" if c.get("secure") else "FALSE",
+                str(c.get("expires", 0)), c["name"], c["value"],
+            ]))
+        return "\n".join(lines) + "\n"
+
     def as_netscape_path(self) -> str:
         """Path of a Netscape-format file for yt-dlp (converted copy if needed)."""
         report = self.read()
@@ -127,16 +146,7 @@ class CookieFile:
         digest = hashlib.sha256(Path(self.path).read_bytes()).hexdigest()[:16]
         out = Path(tempfile.gettempdir()) / f"cookies_{digest}.txt"
         if not out.exists():
-            lines = ["# Netscape HTTP Cookie File"]
-            for c in report.cookies:
-                prefix = "#HttpOnly_" if c["httpOnly"] else ""
-                sub = "TRUE" if c["domain"].startswith(".") else "FALSE"
-                lines.append("\t".join([
-                    prefix + c["domain"], sub, c["path"], "TRUE" if c["secure"] else "FALSE",
-                    str(c.get("expires", 0)), c["name"], c["value"],
-                ]))
-            out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            out.chmod(0o600)
+            _write_private(out, self.to_netscape(report.cookies))
         return str(out)
 
 
@@ -152,8 +162,44 @@ def _cookie(domain, name, value, path, secure, http_only, expires) -> dict:
     return cookie
 
 
+def _write_private(path: Path, text: str) -> None:
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # concurrent writers never share it
+    tmp.write_text(text, encoding="utf-8")
+    tmp.chmod(0o600)
+    tmp.replace(path)
+
+
 def resolve_cookies_file() -> str:
-    """Which cookie export to use, resolved at call time (no restart needed):
+    """Cookie file the collectors use: the per-platform cookies saved from the
+    web UI (الإعدادات ← cookies المنصات) merged with the legacy file below.
+    A platform saved in the UI replaces that platform's cookies from the file.
+    Resolved at call time, so a new upload applies to the next capture."""
+    from ..models import PlatformCookies
+
+    legacy = resolve_legacy_cookies_file()
+    saved = list(PlatformCookies.objects.all())
+    if not saved:
+        return legacy
+    cookies = [c for entry in saved for c in entry.cookies()]
+    if legacy:
+        covered = [d for entry in saved for d in entry.domains]
+        cookies += [c for c in CookieFile(legacy).load()
+                    if not any(_domain_matches(c["domain"], d) for d in covered)]
+    text = CookieFile.to_netscape(cookies)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    out = Path(tempfile.gettempdir()) / f"cookies_ui_{digest}.txt"
+    if not out.exists():
+        _write_private(out, text)
+    return str(out)
+
+
+def _domain_matches(cookie_domain: str, site: str) -> bool:
+    d = cookie_domain.lstrip(".").lower()
+    return d == site or d.endswith("." + site)
+
+
+def resolve_legacy_cookies_file() -> str:
+    """The cookie export from the server (no restart needed):
 
     1. YTDLP_COOKIES_FILE, if it points to an existing file (relative paths are
        resolved against the project directory);

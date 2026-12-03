@@ -345,3 +345,10 @@ pre.log { white-space:pre-wrap; background:var(--surface-2); border:1px solid va
   .print-watermark .wm-text { font-size:24pt; font-weight:700; color:var(--brand-700); text-align:center;
                               line-height:1.4; white-space:normal; }
 }
+
+/* Settings → platform cookies */
+.cookie-card { margin-top:14px; }
+.cookie-title { display:flex; align-items:center; gap:8px; }
+.cookie-card .kv { margin-bottom:10px; }
+.cookie-card details summary { cursor:pointer; display:inline-flex; align-items:center; gap:6px; font-weight:700; }
+.cookie-card details form { margin-top:12px; }

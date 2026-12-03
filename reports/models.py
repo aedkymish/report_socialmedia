@@ -184,6 +184,12 @@ class RequestLink(models.Model):
     def __str__(self) -> str:
         return self.url
 
+    @property
+    def cookie_problem(self) -> bool:
+        """The last processing reported a login/cookies problem (screenshot may show a login wall)."""
+        latest = self.evidence_log.split("— السجل السابق —")[0]
+        return "cookies" in latest
+
     def save(self, *args, **kwargs):
         from .services.url_normalizer import normalize_url
 
@@ -197,3 +203,49 @@ from auditlog.registry import auditlog  # noqa: E402
 
 auditlog.register(ActionRequest)
 auditlog.register(RequestLink, exclude_fields=["evidence_log"])
+
+
+class PlatformCookies(models.Model):
+    """Login cookies of one platform, uploaded by a superadmin from the settings page.
+
+    Stored as Netscape text holding only this platform's cookies; the evidence
+    collectors merge all platforms (services/cookies.resolve_cookies_file).
+    The value grants full access to the account: it is never shown or logged.
+    """
+
+    # Platforms whose pages need a logged-in session (Telegram is public).
+    DOMAINS = {
+        Platform.TIKTOK: ("tiktok.com",),
+        Platform.FACEBOOK: ("facebook.com",),
+        Platform.INSTAGRAM: ("instagram.com",),
+        Platform.X: ("x.com", "twitter.com"),
+    }
+
+    platform = models.CharField("المنصة", max_length=16, choices=Platform.choices, unique=True)
+    content = models.TextField("cookies (Netscape)")
+    cookie_count = models.PositiveIntegerField("عدد cookies", default=0)
+    updated_at = models.DateTimeField("آخر تحديث", auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+", verbose_name="حدّثها",
+    )
+
+    class Meta:
+        ordering = ["platform"]
+        verbose_name = "cookies منصة"
+        verbose_name_plural = "cookies المنصات"
+
+    def __str__(self) -> str:
+        return self.get_platform_display()
+
+    @property
+    def domains(self) -> tuple[str, ...]:
+        return self.DOMAINS.get(self.platform, ())
+
+    def cookies(self) -> list[dict]:
+        from .services.cookies import CookieFile
+
+        return CookieFile.parse_text(self.content).cookies
+
+
+auditlog.register(PlatformCookies, exclude_fields=["content"])

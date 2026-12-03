@@ -122,3 +122,53 @@ class AuthorizedPersonsForm(forms.ModelForm):
 class DecisionForm(forms.Form):
     decision = forms.ChoiceField(choices=[("approve", "اعتماد"), ("reject", "رفض")])
     note = forms.CharField(label="ملاحظات", required=False, widget=forms.Textarea(attrs={"rows": 2}))
+
+
+class PlatformCookiesForm(forms.Form):
+    """Upload or paste one platform's cookie export (Netscape .txt or JSON)."""
+
+    MAX_BYTES = 2 * 1024 * 1024
+
+    platform = forms.ChoiceField(choices=[])
+    file = forms.FileField(label="ملف cookies (.txt أو .json)", required=False)
+    text = forms.CharField(label="أو الصق محتوى الملف هنا", required=False,
+                           widget=forms.Textarea(attrs={"rows": 4, "dir": "ltr", "autocomplete": "off",
+                                                        "spellcheck": "false"}))
+
+    def __init__(self, *args, **kwargs):
+        from .models import PlatformCookies
+
+        super().__init__(*args, **kwargs)
+        self.fields["platform"].choices = [(p.value, p.label) for p in PlatformCookies.DOMAINS]
+
+    def clean(self):
+        from .models import PlatformCookies
+        from .services.browser import has_session_cookie, session_cookie_names
+        from .services.cookies import CookieFile, _domain_matches
+
+        data = super().clean()
+        upload, text = data.get("file"), (data.get("text") or "").strip()
+        if not upload and not text:
+            raise forms.ValidationError("اختر ملف cookies أو الصق محتواه.")
+        if upload:
+            if upload.size > self.MAX_BYTES:
+                raise forms.ValidationError("الملف كبير جداً (الحد 2MB).")
+            text = upload.read().decode("utf-8-sig", errors="ignore")
+        report = CookieFile.parse_text(text)
+        if not report.cookies:
+            raise forms.ValidationError(report.problem or "لم يُقرأ أي cookie من الملف.")
+        platform = data.get("platform")
+        domains = PlatformCookies.DOMAINS.get(platform, ())
+        mine = [c for c in report.cookies if any(_domain_matches(c["domain"], d) for d in domains)]
+        if not mine:
+            raise forms.ValidationError(
+                f"الملف لا يحتوي أي cookie لـ {' / '.join(domains)}. "
+                "صدِّر الملف وأنت على موقع هذه المنصة نفسها.")
+        if not any(has_session_cookie(mine, d) for d in domains):
+            names = sorted(set().union(*(session_cookie_names(d) for d in domains)))[:3]
+            raise forms.ValidationError(
+                f"الملف لا يحتوي جلسة دخول (الكوكي {' أو '.join(names)} مفقود). "
+                "سجّل الدخول في المتصفح ثم صدِّر الملف من جديد.")
+        data["cookies"] = mine
+        data["ignored"] = len(report.cookies) - len(mine)
+        return data

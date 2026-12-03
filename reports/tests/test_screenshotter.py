@@ -67,7 +67,7 @@ class LiveCleanerTests(SimpleTestCase):
     def test_unclosable_captcha_is_reported(self):
         notes, overlay, _ = self._run(NOT_CLOSABLE)
         self.assertEqual(overlay, 1)
-        self.assertTrue(any("CAPTCHA" in n and "YTDLP_COOKIES_FILE" in n for n in notes), notes)
+        self.assertTrue(any("CAPTCHA" in n and "cookies" in n for n in notes), notes)
 
     def test_cookies_are_loaded_into_browser(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
@@ -336,7 +336,7 @@ class LiveItemListTests(SimpleTestCase):
 class ResolveCookiesFileTests(SimpleTestCase):
     def test_folder_fallback_picks_newest_and_configured_wins(self):
         import os, time
-        from reports.services.cookies import resolve_cookies_file
+        from reports.services.cookies import resolve_legacy_cookies_file as resolve_cookies_file
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
         old, new = folder / "old.txt", folder / "new.json"

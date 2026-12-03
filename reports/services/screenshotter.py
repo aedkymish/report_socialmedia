@@ -79,7 +79,7 @@ class PageCleaner:
         if self._visible(page, self.CAPTCHA_SELECTORS):
             notes.append(
                 "تنبيه: ظهر تحقق CAPTCHA من المنصة ولم يُغلق؛ قد تكون الصورة غير مكتملة. "
-                "الحل: إضافة ملف cookies لحساب رسمي (YTDLP_COOKIES_FILE)."
+                "الحل: إضافة ملف cookies لحساب رسمي من الإعدادات ← cookies المنصات."
             )
         elif had_captcha:
             notes.append("ظهر تحقق CAPTCHA من المنصة وتم إغلاقه قبل التصوير.")
@@ -233,7 +233,7 @@ class TikTokCleaner(PageCleaner):
     RETRY_SUCCESS_SELECTOR = '[data-e2e="user-post-item"]'
     RETRY_FAILED_NOTE = (
         "تنبيه: بيانات الحساب ظاهرة في الصورة، لكن تيك توك رفض تحميل قائمة الفيديوهات "
-        "(حدث خطأ ما) رغم إعادة المحاولة. الحل: إضافة ملف cookies لحساب رسمي (YTDLP_COOKIES_FILE)."
+        "(حدث خطأ ما) رغم إعادة المحاولة. الحل: إضافة ملف cookies لحساب رسمي من الإعدادات ← cookies المنصات."
     )
 
 
@@ -315,14 +315,15 @@ class ProfileScreenshotter:
         if not site:
             return []
         if not self.cookies_file:
-            return [f"لم يُضبط ملف cookies؛ المتصفح يزور {site} كزائر غير مسجّل."]
+            return [f"لم تُضبط cookies؛ المتصفح يزور {site} كزائر غير مسجّل "
+                    "(أضفها من الإعدادات ← cookies المنصات ثم أعد التقاط الصور)."]
         report = CookieFile(self.cookies_file).read()
         cookies = report.cookies
         if not cookies:
             return [f"تعذر قراءة ملف cookies ({self.cookies_file}): {report.problem}"]
         if has_session_cookie(cookies, site) is False:
             return [f"ملف cookies لا يحتوي جلسة دخول لـ {site} (الكوكي {SESSION_COOKIES[site]} مفقود). "
-                    "صدّره مرة أخرى وأنت مسجّل الدخول وعلى صفحة الموقع نفسه."]
+                    "صدّره وأنت مسجّل الدخول وعلى صفحة الموقع نفسه، وارفعه من الإعدادات ← cookies المنصات."]
         return []
 
     def capture(self, url: str, out_file: Path) -> ScreenshotResult:
@@ -342,6 +343,7 @@ class ProfileScreenshotter:
             logged_out = cleaner.looks_logged_out(page)
             if logged_out:
                 notes.append("المتصفح غير مسجّل الدخول في المنصة (زر تسجيل الدخول ظاهر) رغم ملف cookies؛ "
-                             "شغّل: python manage.py debug_profile <الرابط> لمعرفة السبب.")
+                             "غالباً انتهت الجلسة: ارفع cookies جديدة من الإعدادات ثم أعد التقاط الصور "
+                             "(التشخيص: python manage.py debug_profile <الرابط>).")
             page.screenshot(path=str(out_file), full_page=False)
         return ScreenshotResult(out_file, notes, cleaner.content_ready, logged_out)

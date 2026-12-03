@@ -124,9 +124,20 @@
 <div class="card">
   <div class="card-head">
     <h2>الأدلة الرقمية</h2>
-    <form method="post" action="{% url 'reports:retry' object.pk %}" class="no-print">{% csrf_token %}
+    {% if not processing %}
+    <form method="post" action="{% url 'reports:retry' object.pk %}" class="no-print btn-row">{% csrf_token %}
+      <button class="btn small secondary" name="mode" value="images"
+              title="بعد تحديث cookies: يعيد تصوير الصفحات الشخصية لكل الروابط دون إعادة تحميل الفيديو">{% icon "image" 15 %}إعادة التقاط الصور للكل</button>
       <button class="btn small secondary">{% icon "refresh" 15 %}إعادة معالجة غير المكتمل</button></form>
+    {% endif %}
   </div>
+  {% if cookie_problem and not processing %}
+  <div class="notice no-print">{% icon "alert" 17 %}<div>
+    بعض الصور قد تُظهر نافذة تسجيل الدخول بسبب مشكلة في cookies (انظر سجل المعالجة).
+    {% if user.is_superuser %}حدّثها من <a href="{% url 'reports:cookies' %}">الإعدادات ← cookies المنصات</a>{% else %}اطلب من مدير النظام تحديثها{% endif %}
+    ثم اضغط «إعادة التقاط الصور».
+  </div></div>
+  {% endif %}
   {% if processing %}<div class="notice no-print">{% icon "clock" 17 %}جارٍ تحميل الفيديوهات وتصوير الصفحات… تُحدَّث الصفحة تلقائياً.</div>{% endif %}
 
   {% for link in links %}
@@ -165,9 +176,15 @@
       {% endif %}
     </div>
     {% if link.evidence_log %}<details class="log no-print"><summary>سجل المعالجة</summary><pre class="log">{{ link.evidence_log }}</pre></details>{% endif %}
-    {% if link.evidence_status == "failed" or link.evidence_status == "partial" %}
-    <form method="post" action="{% url 'reports:retry' object.pk %}" class="no-print" style="margin-top:10px">{% csrf_token %}
-      <input type="hidden" name="link" value="{{ link.pk }}"><button class="btn small secondary">{% icon "refresh" 15 %}إعادة المحاولة</button></form>
+    {% if link.evidence_status != "pending" and link.evidence_status != "processing" %}
+    <form method="post" action="{% url 'reports:retry' object.pk %}" class="no-print btn-row" style="margin-top:10px">{% csrf_token %}
+      <input type="hidden" name="link" value="{{ link.pk }}">
+      {% if link.cookie_problem %}<span class="badge b-partial">{% icon "alert" 13 %}مشكلة cookies</span>{% endif %}
+      <button class="btn small secondary" name="mode" value="images">{% icon "image" 15 %}إعادة التقاط الصور</button>
+      {% if link.evidence_status == "failed" or link.evidence_status == "partial" %}
+      <button class="btn small secondary">{% icon "refresh" 15 %}إعادة المحاولة كاملة</button>
+      {% endif %}
+    </form>
     {% endif %}
   </article>
   {% empty %}<p class="muted">لا توجد روابط.</p>

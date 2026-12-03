@@ -25,6 +25,10 @@ from .video_downloader import VideoDownloader
 
 logger = logging.getLogger(__name__)
 
+# Logged when a post turned out to have no video; an images-only re-capture reads it
+# back to know the missing video is expected (not a failed download).
+NO_VIDEO_NOTE = "لا يحتوي الرابط على فيديو."
+
 
 def sha256_of(path: Path) -> str:
     digest = hashlib.sha256()
@@ -58,21 +62,34 @@ class EvidenceCollector:
         for link in action_request.links.all():
             self.collect(link)
 
-    def collect(self, link: RequestLink) -> RequestLink:
+    def collect(self, link: RequestLink, images_only: bool = False) -> RequestLink:
+        """Collect the evidence of one link. images_only re-captures the screenshots
+        (e.g. after the cookies were fixed) and keeps the downloaded video as is."""
         log: list[str] = []
+        previous_log = link.evidence_log
         link.evidence_status = RequestLink.EvidenceStatus.PROCESSING
         link.save(update_fields=["evidence_status"])
 
         analysis = self.analyzer.analyze(link.url)
         link.platform = analysis.platform
-        link.profile_url = analysis.profile_url or ""
+        if not (images_only and link.profile_url and not analysis.profile_url):
+            link.profile_url = analysis.profile_url or ""  # keep the uploader URL found by the video step
         video_ok: bool | None = None  # None = no video applicable for this link
+        if images_only:
+            log.append(f"إعادة التقاط الصور ({timezone.localtime():%Y-%m-%d %H:%M}) — الفيديو لم يُعَد تحميله.")
+            if link.video_file:
+                video_ok = True
+            elif link.is_video or (analysis.is_post and NO_VIDEO_NOTE not in previous_log):
+                video_ok = False  # the video is still missing: the link stays partial until a full retry
+            self._drop_images(link)
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
 
             # 1) video
-            if analysis.is_post:
+            if images_only:
+                pass
+            elif analysis.is_post:
                 video_ok = self._collect_video(link, tmp_dir / "video", log)
             else:
                 log.append("الرابط صفحة شخصية/قناة وليس منشوراً - لا يوجد فيديو للتحميل.")
@@ -90,10 +107,21 @@ class EvidenceCollector:
             link.evidence_status = RequestLink.EvidenceStatus.PARTIAL
         else:
             link.evidence_status = RequestLink.EvidenceStatus.FAILED
+        if images_only and previous_log:
+            log += ["", "— السجل السابق —", previous_log]
         link.evidence_log = "\n".join(log)
         link.processed_at = timezone.now()
         link.save()
         return link
+
+    @staticmethod
+    def _drop_images(link: RequestLink) -> None:
+        """Remove the old screenshots so a stale login-wall image never survives a re-capture."""
+        for name in ("profile_screenshot", "profile_videos_image"):
+            f = getattr(link, name)
+            if f:
+                f.delete(save=False)
+        link.screenshot_sha256 = link.profile_videos_sha256 = ""
 
     # --- steps -----------------------------------------------------------------
     def _collect_video(self, link: RequestLink, dest: Path, log: list[str]) -> bool | None:
@@ -105,7 +133,7 @@ class EvidenceCollector:
             return False
         if not result.is_video:
             link.is_video = False
-            log.append("لا يحتوي الرابط على فيديو.")
+            log.append(NO_VIDEO_NOTE)
             return None
         link.is_video = True
         link.video_title = result.title
@@ -182,21 +210,21 @@ class EvidenceDispatcher:
     def __init__(self, collector_factory=EvidenceCollector):
         self.collector_factory = collector_factory
 
-    def dispatch(self, action_request: ActionRequest, links=None) -> None:
+    def dispatch(self, action_request: ActionRequest, links=None, images_only: bool = False) -> None:
         link_ids = [l.pk for l in (links if links is not None else action_request.links.all())]
         if settings.EVIDENCE["ASYNC"]:
-            threading.Thread(target=self._run, args=(link_ids,), daemon=True).start()
+            threading.Thread(target=self._run, args=(link_ids, True, images_only), daemon=True).start()
         else:
-            self._run(link_ids, close_connections=False)
+            self._run(link_ids, close_connections=False, images_only=images_only)
 
-    def _run(self, link_ids: list[int], close_connections: bool = True) -> None:
+    def _run(self, link_ids: list[int], close_connections: bool = True, images_only: bool = False) -> None:
         if close_connections:
             close_old_connections()
         try:
             collector = self.collector_factory()
             for link in RequestLink.objects.filter(pk__in=link_ids):
                 try:
-                    collector.collect(link)
+                    collector.collect(link, images_only=images_only)
                 except Exception:
                     logger.exception("evidence collection crashed for link %s", link.pk)
                     RequestLink.objects.filter(pk=link.pk).update(

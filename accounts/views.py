@@ -107,12 +107,13 @@ class AuditLogView(SuperuserRequiredMixin, ListView):
 
     template_name = "accounts/audit_log.html"
     paginate_by = 50
-    MODELS = [("accounts", "user"), ("reports", "actionrequest"), ("reports", "requestlink")]
+    MODELS = [("accounts", "user"), ("reports", "actionrequest"), ("reports", "requestlink"),
+              ("reports", "platformcookies")]
 
     def content_types(self):
         return ContentType.objects.filter(
             Q(app_label="accounts", model="user")
-            | Q(app_label="reports", model__in=["actionrequest", "requestlink"])
+            | Q(app_label="reports", model__in=["actionrequest", "requestlink", "platformcookies"])
         )
 
     def get_queryset(self):
